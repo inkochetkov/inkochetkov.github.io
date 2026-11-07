@@ -290,6 +290,7 @@
     display: block; width: 100%; height: auto;
     margin: 4px 0 14px; border-radius: 8px;
     border: 1px solid var(--border-soft); background: #fff;
+    -webkit-touch-callout: default;
   }
   .modal-actions {
     display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap;
@@ -566,6 +567,7 @@ const i18n = {
     cancel: 'Отмена',
     printErrorTitle: 'Не удалось открыть печать',
     printErrorText: 'Браузер заблокировал окно печати. Разрешите всплывающие окна или откройте приложение в обычном браузере. Ниже — изображение плана: его можно сохранить долгим нажатием и распечатать вручную.',
+    printHintIOS: 'Нажмите и удерживайте изображение, чтобы сохранить его в «Фото» или «Файлы», а затем распечатайте из системного приложения.',
     wallLabel: 'Стена',
     doorWord: 'Дверь',
     doorSwingInShort: 'внутрь',
@@ -643,6 +645,7 @@ const i18n = {
     cancel: 'Cancel',
     printErrorTitle: 'Could not open print dialog',
     printErrorText: 'The browser blocked the print window. Allow pop-ups or open the app in a regular browser. Below is the plan image — long-press it to save and print manually.',
+    printHintIOS: 'Press and hold the image to save it to Photos or Files, then print from the system app.',
     wallLabel: 'Wall',
     doorWord: 'Door',
     doorSwingInShort: 'inward',
@@ -1923,8 +1926,18 @@ function openPrintHtml(html) {
   }
 }
 
+/* Определяем iOS (включая iPadOS, где UA часто как у macOS) */
+function isIOSDevice() {
+  if (/iPad|iPhone|iPod/.test(navigator.userAgent)) return true;
+  // iPadOS 13+ иногда представляется как Mac
+  if (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) return true;
+  return false;
+}
+
 $('printPdf').onclick = async () => {
-  const OW = 2000, OH = 1400;
+  // Уменьшаем размер canvas, чтобы не превысить лимиты Safari (обычно ~4096×4096).
+  // 1600×1100 безопасно и даёт достаточное качество для печати A4 в landscape.
+  const OW = 1600, OH = 1100;
   const oc = document.createElement('canvas');
   oc.width = OW; oc.height = OH;
   const octx = oc.getContext('2d');
@@ -1932,7 +1945,22 @@ $('printPdf').onclick = async () => {
   octx.fillRect(0, 0, OW, OH);
   renderScene(octx, OW, OH, false);
 
-  const url = oc.toDataURL('image/png');
+  let url = '';
+  try {
+    url = oc.toDataURL('image/png');
+  } catch (e) {
+    url = '';
+  }
+
+  if (!url || url === 'data:,') {
+    await showModal({
+      title: t('printErrorTitle'),
+      message: t('printErrorText'),
+      buttons: [{ label: t('ok'), value: true, primary: true }]
+    });
+    return;
+  }
+
   const shapeName = (i18n[LANG].shapeRuPrint || {})[state.shape] || state.shape;
   const meta = `${t('shapeWord')}: ${shapeName} · `
              + `${t('lengthWord')}: ${state.room.L} ${t('cm')} · `
@@ -1941,32 +1969,37 @@ $('printPdf').onclick = async () => {
              + `${t('itemsWord')}: ${state.items.length} · `
              + `${t('doorsWord')}: ${state.doors.length}`;
 
-  const html = `<!DOCTYPE html><html lang="${LANG}"><head><meta charset="utf-8">
-  <title>${t('printTitle')}</title>
-  <style>
-    @page { size: A4 landscape; margin: 12mm; }
-    html, body { margin: 0; padding: 0; }
-    body { font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif; color: #0f172a; }
-    h1 { font-size: 19px; margin: 0 0 4px; }
-    .meta { font-size: 12px; color: #555; margin-bottom: 10px; }
-    img { width: 100%; height: auto; display: block; border: 1px solid #e2e8f0; }
-    .legend { margin-top: 8px; font-size: 11px; color: #666; }
-  </style></head><body>
-    <h1>${t('printTitle')}</h1>
-    <div class="meta">${meta}</div>
-    <img src="${url}" alt="plan">
-    <div class="legend">${t('printLegend')}</div>
-  </body></html>`;
+  // На iOS системный window.print() в WKWebView не работает — сразу показываем
+  // изображение с подсказкой «сохраните долгим нажатием».
+  if (!isIOSDevice()) {
+    const html = `<!DOCTYPE html><html lang="${LANG}"><head><meta charset="utf-8">
+    <title>${t('printTitle')}</title>
+    <style>
+      @page { size: A4 landscape; margin: 12mm; }
+      html, body { margin: 0; padding: 0; }
+      body { font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif; color: #0f172a; }
+      h1 { font-size: 19px; margin: 0 0 4px; }
+      .meta { font-size: 12px; color: #555; margin-bottom: 10px; }
+      img { width: 100%; height: auto; display: block; border: 1px solid #e2e8f0; }
+      .legend { margin-top: 8px; font-size: 11px; color: #666; }
+    </style></head><body>
+      <h1>${t('printTitle')}</h1>
+      <div class="meta">${meta}</div>
+      <img src="${url}" alt="plan">
+      <div class="legend">${t('printLegend')}</div>
+    </body></html>`;
 
-  const ok = openPrintHtml(html);
-  if (!ok) {
-    await showModal({
-      title: t('printErrorTitle'),
-      message: t('printErrorText'),
-      imageUrl: url,
-      buttons: [{ label: t('ok'), value: true, primary: true }]
-    });
+    const ok = openPrintHtml(html);
+    if (ok) return;
+    // Если печать не удалась — падаем в показ изображения ниже
   }
+
+  await showModal({
+    title: t('printTitle'),
+    message: t('printHintIOS'),
+    imageUrl: url,
+    buttons: [{ label: t('ok'), value: true, primary: true }]
+  });
 };
 
 /* =========================================================
