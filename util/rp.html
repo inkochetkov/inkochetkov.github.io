@@ -7,6 +7,8 @@
 
 <!-- VK Bridge -->
 <script src="https://unpkg.com/@vkontakte/vk-bridge/dist/browser.min.js"></script>
+<!-- jsPDF для генерации PDF на iOS -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 
 <style>
   :root {
@@ -569,7 +571,9 @@ const i18n = {
     printErrorText: 'Браузер заблокировал окно печати. Разрешите всплывающие окна или откройте приложение в обычном браузере. Ниже — изображение плана: его можно сохранить долгим нажатием и распечатать вручную.',
     printHintIOS: 'Нажмите и удерживайте изображение, чтобы сохранить его в «Фото» или «Файлы», а затем распечатайте из системного приложения.',
     downloadErrorTitle: 'Не удалось открыть просмотр',
-    downloadErrorText: 'Не удалось автоматически открыть изображение плана. Ниже — картинка, которую можно сохранить вручную: нажмите на неё и удерживайте, чтобы добавить в «Фото» или «Файлы», затем распечатайте.',
+    downloadErrorText: 'Не удалось автоматически сохранить PDF. Ниже — картинка, которую можно сохранить вручную: нажмите на неё и удерживайте, чтобы добавить в «Фото» или «Файлы», затем распечатайте.',
+    pdfSaveTitle: 'PDF с планом',
+    pdfSaveText: 'В открывшемся меню выберите «Сохранить в Файлы» или «Печать».',
     wallLabel: 'Стена',
     doorWord: 'Дверь',
     doorSwingInShort: 'внутрь',
@@ -649,7 +653,9 @@ const i18n = {
     printErrorText: 'The browser blocked the print window. Allow pop-ups or open the app in a regular browser. Below is the plan image — long-press it to save and print manually.',
     printHintIOS: 'Press and hold the image to save it to Photos or Files, then print from the system app.',
     downloadErrorTitle: 'Could not open viewer',
-    downloadErrorText: 'Could not open the plan image automatically. Below is the image — tap and hold it to save to Photos or Files, then print it.',
+    downloadErrorText: 'Could not save the PDF automatically. Below is the image — tap and hold it to save to Photos or Files, then print it.',
+    pdfSaveTitle: 'Plan PDF',
+    pdfSaveText: 'In the opened menu choose "Save to Files" or "Print".',
     wallLabel: 'Wall',
     doorWord: 'Door',
     doorSwingInShort: 'inward',
@@ -1938,6 +1944,46 @@ function isIOSDevice() {
   return false;
 }
 
+/* Генерация PDF из PNG-изображения через jsPDF.
+   Возвращает Blob готового PDF или null. */
+function makePdfBlobFromPngDataUrl(pngDataUrl, w, h) {
+  if (typeof window.jspdf === 'undefined') return null;
+  try {
+    const { jsPDF } = window.jspdf;
+    const pdf = new jsPDF({
+      orientation: w >= h ? 'landscape' : 'portrait',
+      unit: 'px',
+      format: [w, h]
+    });
+    pdf.addImage(pngDataUrl, 'PNG', 0, 0, w, h);
+    return pdf.output('blob');
+  } catch (e) {
+    console.error('jsPDF error:', e);
+    return null;
+  }
+}
+
+/* Вызов нативного меню «Поделиться» (iOS). Возвращает true, если меню открылось. */
+async function shareFileOnIOS(blob, filename, title, text) {
+  if (!navigator.share) {
+    throw new Error('navigator.share is not available');
+  }
+  const file = new File([blob], filename, { type: blob.type || 'application/pdf' });
+
+  if (navigator.canShare) {
+    if (!navigator.canShare({ files: [file] })) {
+      throw new Error('navigator.canShare({files}) returned false');
+    }
+  }
+
+  await navigator.share({
+    files: [file],
+    title: title || filename,
+    text: text || ''
+  });
+  return true;
+}
+
 $('printPdf').onclick = async () => {
   // Уменьшаем размер canvas, чтобы не превысить лимиты Safari (обычно ~4096×4096).
   // 1600×1100 безопасно и даёт достаточное качество для печати A4 в landscape.
@@ -1973,32 +2019,57 @@ $('printPdf').onclick = async () => {
              + `${t('itemsWord')}: ${state.items.length} · `
              + `${t('doorsWord')}: ${state.doors.length}`;
 
-  // --- iOS: открываем изображение в нативном просмотрщике VK ---
-  // VKWebAppDownloadFile на iOS не принимает data: URL (возвращает client error),
-  // а window.print() и window.open в WebView ВКонтакте не работают.
-  // VKWebAppShowImages корректно обрабатывает data: URL и открывает нативный
-  // экран, из которого пользователь может сохранить изображение в «Фото»
-  // или отправить его на печать через системное меню «Поделиться».
-  if (isIOSDevice() && VK_AVAILABLE) {
-    try {
-      await vkBridge.send('VKWebAppShowImages', {
-        images: [url]
-      });
-      // Нативный экран открыт — дополнительное уведомление не требуется.
-      return;
-    } catch (err) {
-      console.error('VKWebAppShowImages failed:', err);
+  // --- iOS: генерируем PDF и открываем нативное меню «Поделиться» ---
+  // window.print() и window.open в WKWebView ВКонтакте не работают,
+  // VKWebAppDownloadFile не принимает data: URL (возвращает client error).
+  // Поэтому создаём реальный PDF через jsPDF и передаём его в navigator.share().
+  // Открывается системное меню iOS с опциями «Сохранить в Файлы» / «Печать».
+  if (isIOSDevice()) {
+    const pdfBlob = makePdfBlobFromPngDataUrl(url, OW, OH);
 
-      // Показываем технические детали ошибки, чтобы было проще диагностировать
-      let detail = '';
-      if (err && err.error_type)      detail = '\n\n' + err.error_type;
-      else if (err && err.error_data && err.error_data.error_reason)
-                                      detail = '\n\n' + err.error_data.error_reason;
-      else if (err && err.message)    detail = '\n\n' + err.message;
+    if (pdfBlob) {
+      try {
+        await shareFileOnIOS(pdfBlob, 'room-plan.pdf', t('printTitle'), t('printLegend'));
+        return;
+      } catch (err) {
+        console.error('shareFileOnIOS failed:', err);
 
+        // Если пользователь просто закрыл меню — не считаем это ошибкой
+        if (err && err.name === 'AbortError') return;
+
+        // Резервный сценарий: скачивание через VK Bridge (вдруг сработает)
+        if (VK_AVAILABLE) {
+          try {
+            const blobUrl = URL.createObjectURL(pdfBlob);
+            const res = await vkBridge.send('VKWebAppDownloadFile', {
+              url: blobUrl,
+              filename: 'room-plan.pdf'
+            });
+            setTimeout(() => { try { URL.revokeObjectURL(blobUrl); } catch (_) {} }, 15000);
+            if (res && res.result) return;
+          } catch (e2) {
+            console.error('VKWebAppDownloadFile fallback failed:', e2);
+          }
+        }
+
+        // Последний fallback: показать модалку с картинкой для ручного сохранения
+        let detail = '';
+        if (err && err.error_type) detail = '\n\n' + err.error_type;
+        else if (err && err.message) detail = '\n\n' + err.message;
+
+        await showModal({
+          title: t('downloadErrorTitle'),
+          message: t('downloadErrorText') + detail,
+          imageUrl: url,
+          buttons: [{ label: t('ok'), value: true, primary: true }]
+        });
+        return;
+      }
+    } else {
+      // jsPDF не загрузился — показываем модалку с картинкой
       await showModal({
         title: t('downloadErrorTitle'),
-        message: t('downloadErrorText') + detail,
+        message: t('downloadErrorText'),
         imageUrl: url,
         buttons: [{ label: t('ok'), value: true, primary: true }]
       });
