@@ -7,7 +7,7 @@
 
 <!-- VK Bridge -->
 <script src="https://unpkg.com/@vkontakte/vk-bridge/dist/browser.min.js"></script>
-<!-- jsPDF для генерации PDF на iOS -->
+<!-- jsPDF для генерации PDF -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 
 <style>
@@ -570,10 +570,9 @@ const i18n = {
     printErrorTitle: 'Не удалось открыть печать',
     printErrorText: 'Браузер заблокировал окно печати. Разрешите всплывающие окна или откройте приложение в обычном браузере. Ниже — изображение плана: его можно сохранить долгим нажатием и распечатать вручную.',
     printHintIOS: 'Нажмите и удерживайте изображение, чтобы сохранить его в «Фото» или «Файлы», а затем распечатайте из системного приложения.',
-    downloadErrorTitle: 'Не удалось открыть просмотр',
-    downloadErrorText: 'Не удалось автоматически сохранить PDF. Ниже — картинка, которую можно сохранить вручную: нажмите на неё и удерживайте, чтобы добавить в «Фото» или «Файлы», затем распечатайте.',
-    pdfSaveTitle: 'PDF с планом',
-    pdfSaveText: 'В открывшемся меню выберите «Сохранить в Файлы» или «Печать».',
+    downloadErrorTitle: 'Не удалось скачать PDF',
+    downloadErrorText: 'Не удалось автоматически сохранить PDF. Ниже — изображение плана, которое можно сохранить вручную: нажмите на него и удерживайте, чтобы добавить в «Фото» или «Файлы», затем распечатайте.',
+    pdfUploadError: 'Не удалось загрузить PDF на сервер. Попробуйте ещё раз.',
     wallLabel: 'Стена',
     doorWord: 'Дверь',
     doorSwingInShort: 'внутрь',
@@ -652,10 +651,9 @@ const i18n = {
     printErrorTitle: 'Could not open print dialog',
     printErrorText: 'The browser blocked the print window. Allow pop-ups or open the app in a regular browser. Below is the plan image — long-press it to save and print manually.',
     printHintIOS: 'Press and hold the image to save it to Photos or Files, then print from the system app.',
-    downloadErrorTitle: 'Could not open viewer',
-    downloadErrorText: 'Could not save the PDF automatically. Below is the image — tap and hold it to save to Photos or Files, then print it.',
-    pdfSaveTitle: 'Plan PDF',
-    pdfSaveText: 'In the opened menu choose "Save to Files" or "Print".',
+    downloadErrorTitle: 'Could not download PDF',
+    downloadErrorText: 'Could not save the PDF automatically. Below is the plan image — tap and hold it to save to Photos or Files, then print it.',
+    pdfUploadError: 'Could not upload PDF to server. Please try again.',
     wallLabel: 'Wall',
     doorWord: 'Door',
     doorSwingInShort: 'inward',
@@ -1963,25 +1961,28 @@ function makePdfBlobFromPngDataUrl(pngDataUrl, w, h) {
   }
 }
 
-/* Вызов нативного меню «Поделиться» (iOS). Возвращает true, если меню открылось. */
-async function shareFileOnIOS(blob, filename, title, text) {
-  if (!navigator.share) {
-    throw new Error('navigator.share is not available');
-  }
-  const file = new File([blob], filename, { type: blob.type || 'application/pdf' });
+/* Загрузка PDF на Yukisbox (анонимный хостинг).
+   Возвращает прямой HTTPS-URL готового файла. */
+async function uploadPdfToYukisbox(pdfBlob, filename) {
+  const formData = new FormData();
+  formData.append('file', pdfBlob, filename);
 
-  if (navigator.canShare) {
-    if (!navigator.canShare({ files: [file] })) {
-      throw new Error('navigator.canShare({files}) returned false');
-    }
-  }
-
-  await navigator.share({
-    files: [file],
-    title: title || filename,
-    text: text || ''
+  // Эндпоинт /upload (алиас /v1/upload) принимает multipart/form-data.
+  // 30 запросов/мин, файлы до 2 ГБ — с запасом для PDF.
+  const resp = await fetch('https://yukiapi.site/upload', {
+    method: 'POST',
+    body: formData
   });
-  return true;
+
+  if (!resp.ok) {
+    throw new Error(`Yukisbox upload failed: HTTP ${resp.status}`);
+  }
+
+  const data = await resp.json();
+  if (!data.success || !data.url) {
+    throw new Error('Yukisbox upload failed: ' + (data.error || 'no url in response'));
+  }
+  return data.url; // https://yukiapi.site/file/...
 }
 
 $('printPdf').onclick = async () => {
@@ -2019,57 +2020,48 @@ $('printPdf').onclick = async () => {
              + `${t('itemsWord')}: ${state.items.length} · `
              + `${t('doorsWord')}: ${state.doors.length}`;
 
-  // --- iOS: генерируем PDF и открываем нативное меню «Поделиться» ---
-  // window.print() и window.open в WKWebView ВКонтакте не работают,
-  // VKWebAppDownloadFile не принимает data: URL (возвращает client error).
-  // Поэтому создаём реальный PDF через jsPDF и передаём его в navigator.share().
-  // Открывается системное меню iOS с опциями «Сохранить в Файлы» / «Печать».
-  if (isIOSDevice()) {
+  // --- iOS: генерируем PDF, загружаем на Yukisbox, скачиваем через VK Bridge ---
+  // VKWebAppDownloadFile на iOS требует прямую HTTPS-ссылку (data:/blob: не работают).
+  // Yukisbox возвращает постоянный https://yukiapi.site/file/... — передаём его в VK.
+  if (isIOSDevice() && VK_AVAILABLE) {
     const pdfBlob = makePdfBlobFromPngDataUrl(url, OW, OH);
 
-    if (pdfBlob) {
-      try {
-        await shareFileOnIOS(pdfBlob, 'room-plan.pdf', t('printTitle'), t('printLegend'));
-        return;
-      } catch (err) {
-        console.error('shareFileOnIOS failed:', err);
-
-        // Если пользователь просто закрыл меню — не считаем это ошибкой
-        if (err && err.name === 'AbortError') return;
-
-        // Резервный сценарий: скачивание через VK Bridge (вдруг сработает)
-        if (VK_AVAILABLE) {
-          try {
-            const blobUrl = URL.createObjectURL(pdfBlob);
-            const res = await vkBridge.send('VKWebAppDownloadFile', {
-              url: blobUrl,
-              filename: 'room-plan.pdf'
-            });
-            setTimeout(() => { try { URL.revokeObjectURL(blobUrl); } catch (_) {} }, 15000);
-            if (res && res.result) return;
-          } catch (e2) {
-            console.error('VKWebAppDownloadFile fallback failed:', e2);
-          }
-        }
-
-        // Последний fallback: показать модалку с картинкой для ручного сохранения
-        let detail = '';
-        if (err && err.error_type) detail = '\n\n' + err.error_type;
-        else if (err && err.message) detail = '\n\n' + err.message;
-
-        await showModal({
-          title: t('downloadErrorTitle'),
-          message: t('downloadErrorText') + detail,
-          imageUrl: url,
-          buttons: [{ label: t('ok'), value: true, primary: true }]
-        });
-        return;
-      }
-    } else {
-      // jsPDF не загрузился — показываем модалку с картинкой
+    if (!pdfBlob) {
+      // jsPDF не загрузился — fallback на показ изображения
       await showModal({
         title: t('downloadErrorTitle'),
         message: t('downloadErrorText'),
+        imageUrl: url,
+        buttons: [{ label: t('ok'), value: true, primary: true }]
+      });
+      return;
+    }
+
+    try {
+      // 1. Загружаем PDF на Yukisbox и получаем HTTPS-ссылку
+      const remoteUrl = await uploadPdfToYukisbox(pdfBlob, 'room-plan.pdf');
+
+      // 2. Просим VK Bridge скачать файл по этой ссылке
+      const result = await vkBridge.send('VKWebAppDownloadFile', {
+        url: remoteUrl,
+        filename: 'room-plan.pdf'
+      });
+
+      if (!result || !result.result) {
+        throw new Error('VKWebAppDownloadFile did not start');
+      }
+      // Успех — нативное скачивание запущено
+      return;
+    } catch (err) {
+      console.error('Yukisbox + VKWebAppDownloadFile failed:', err);
+
+      // 3. Fallback: показываем PNG-изображение для ручного сохранения
+      let detail = '';
+      if (err && err.message) detail = '\n\n' + err.message;
+
+      await showModal({
+        title: t('downloadErrorTitle'),
+        message: t('downloadErrorText') + detail,
         imageUrl: url,
         buttons: [{ label: t('ok'), value: true, primary: true }]
       });
