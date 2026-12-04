@@ -1958,12 +1958,45 @@ function generatePlanImageDataUrl() {
   }
 }
 
+/* Конвертация data: URL (base64) в blob: URL.
+   VKWebAppShowImages на iOS не принимает data: URL (возвращает ошибку),
+   но корректно обрабатывает blob: URL — они выглядят как обычные ссылки. */
+function dataUrlToBlobUrl(dataUrl) {
+  if (!dataUrl || !dataUrl.startsWith('data:')) return { url: dataUrl, isBlob: false };
+  try {
+    const comma = dataUrl.indexOf(',');
+    if (comma < 0) return { url: dataUrl, isBlob: false };
+    const meta = dataUrl.substring(5, comma);
+    const isBase64 = /;base64/i.test(meta);
+    const mimeMatch = meta.match(/^([^;]+)/);
+    const mime = (mimeMatch && mimeMatch[1]) || 'image/png';
+    const payload = dataUrl.substring(comma + 1);
+
+    let bytes;
+    if (isBase64) {
+      const binary = atob(payload);
+      bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    } else {
+      const decoded = decodeURIComponent(payload);
+      bytes = new Uint8Array(decoded.length);
+      for (let i = 0; i < decoded.length; i++) bytes[i] = decoded.charCodeAt(i);
+    }
+
+    const blob = new Blob([bytes], { type: mime });
+    return { url: URL.createObjectURL(blob), isBlob: true };
+  } catch (e) {
+    console.error('dataUrlToBlobUrl failed:', e);
+    return { url: dataUrl, isBlob: false };
+  }
+}
+
 /* iOS: показываем изображение и предлагаем сохранить.
-   Пробуем открыть в нативном просмотрщике VK (VKWebAppShowImages).
-   Если не вышло — пользователь может сохранить вручную долгим нажатием. */
+   Пробуем открыть в нативном просмотрщике VK (VKWebAppShowImages),
+   передавая blob: URL вместо data: URL. */
 async function handleIOSSave() {
-  const url = generatePlanImageDataUrl();
-  if (!url || url === 'data:,') {
+  const dataUrl = generatePlanImageDataUrl();
+  if (!dataUrl || dataUrl === 'data:,') {
     await showModal({
       title: t('printErrorTitle'),
       message: t('printErrorText'),
@@ -1976,7 +2009,7 @@ async function handleIOSSave() {
   const wantsSave = await showModal({
     title: t('printTitle'),
     message: t('saveImageHint'),
-    imageUrl: url,
+    imageUrl: dataUrl,
     buttons: [
       { label: t('cancel'), value: false },
       { label: t('saveImageBtn'), value: true, primary: true }
@@ -1985,21 +2018,31 @@ async function handleIOSSave() {
 
   if (!wantsSave) return;
 
-  // Шаг 2: пробуем нативный просмотрщик VK
+  // Шаг 2: конвертируем data: URL → blob: URL и пробуем нативный просмотрщик VK
+  const { url: blobUrl, isBlob } = dataUrlToBlobUrl(dataUrl);
+  let shownNatively = false;
+
   if (VK_AVAILABLE) {
     try {
-      await vkBridge.send('VKWebAppShowImages', { images: [url] });
-      return; // нативный экран открыт — пользователь может сохранить оттуда
+      await vkBridge.send('VKWebAppShowImages', { images: [blobUrl] });
+      shownNatively = true;
     } catch (err) {
-      console.error('VKWebAppShowImages failed:', err);
+      console.error('VKWebAppShowImages with blob URL failed:', err);
     }
   }
+
+  // Освобождаем blob URL с задержкой
+  if (isBlob) {
+    setTimeout(() => { try { URL.revokeObjectURL(blobUrl); } catch (_) {} }, 15000);
+  }
+
+  if (shownNatively) return;
 
   // Шаг 3: fallback — показываем изображение ещё раз с подсказкой про долгое нажатие
   await showModal({
     title: t('saveErrorTitle'),
     message: t('saveErrorText'),
-    imageUrl: url,
+    imageUrl: dataUrl,
     buttons: [{ label: t('ok'), value: true, primary: true }]
   });
 }
@@ -2035,13 +2078,11 @@ async function handlePrintOtherPlatforms(url, meta) {
 }
 
 $('printPdf').onclick = async () => {
-  // iOS — особый сценарий «Сохранить» (см. handleIOSSave)
   if (isIOSDevice()) {
     await handleIOSSave();
     return;
   }
 
-  // Остальные платформы — печать / PDF (как раньше)
   const url = generatePlanImageDataUrl();
   if (!url || url === 'data:,') {
     await showModal({
@@ -2073,7 +2114,7 @@ function applyLang() {
     if (txt) el.textContent = txt;
   });
   document.documentElement.setAttribute('lang', LANG);
-  updatePrintButtonLabel(); // меняем подпись для iOS
+  updatePrintButtonLabel();
 }
 function setLang(lang) {
   LANG = lang;
@@ -2163,7 +2204,7 @@ document.documentElement.setAttribute('data-theme', THEME);
 $('langSel').value = LANG;
 $('themeBtn').textContent = THEME === 'dark' ? t('themeLight') : t('themeDark');
 refreshColors();
-applyLang(); // здесь выставится правильная подпись кнопки (Save на iOS, Print на остальных)
+applyLang();
 syncShapeUI();
 buildWalls();
 rebuildWallDropdown();
