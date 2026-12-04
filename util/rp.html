@@ -7,8 +7,6 @@
 
 <!-- VK Bridge -->
 <script src="https://unpkg.com/@vkontakte/vk-bridge/dist/browser.min.js"></script>
-<!-- jsPDF для генерации PDF -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 
 <style>
   :root {
@@ -562,17 +560,19 @@ const i18n = {
     zoomReset: '⟲ Сбросить вид',
     clearAll: '✕ Очистить поле',
     printPdf: '🖨 Печать / PDF',
+    saveImage: '💾 Сохранить',
+    saveImageBtn: '💾 Сохранить',
+    saveImageHint: 'Нажмите «Сохранить», чтобы открыть план в системном просмотрщике iOS — оттуда его можно сохранить в «Фото»/«Файлы» или отправить на печать.\n\nЛибо нажмите и удерживайте изображение ниже — появится системное меню сохранения.',
+    saveErrorTitle: 'Не удалось открыть системный просмотрщик',
+    saveErrorText: 'Нажмите и удерживайте изображение ниже, чтобы сохранить план вручную в «Фото» или «Файлы».',
     toolsHint: 'Перетаскивайте объекты мышью. Красная зона — место, куда нельзя ничего ставить (открывание двери). Колесо мыши / щипок — масштаб, перетаскивание пустого места — сдвиг плана.',
     confirmClear: 'Очистить поле полностью: мебель и дверные проёмы?',
     confirmClearTitle: 'Очистить поле?',
     ok: 'OK',
     cancel: 'Отмена',
-    printErrorTitle: 'Не удалось открыть печать',
-    printErrorText: 'Браузер заблокировал окно печати. Разрешите всплывающие окна или откройте приложение в обычном браузере. Ниже — изображение плана: его можно сохранить долгим нажатием и распечатать вручную.',
+    printErrorTitle: 'Не удалось создать изображение',
+    printErrorText: 'Браузер заблокировал создание изображения. Попробуйте ещё раз или откройте приложение в обычном браузере.',
     printHintIOS: 'Нажмите и удерживайте изображение, чтобы сохранить его в «Фото» или «Файлы», а затем распечатайте из системного приложения.',
-    downloadErrorTitle: 'Не удалось скачать PDF',
-    downloadErrorText: 'Не удалось автоматически сохранить PDF. Ниже — изображение плана, которое можно сохранить вручную: нажмите на него и удерживайте, чтобы добавить в «Фото» или «Файлы», затем распечатайте.',
-    pdfUploadError: 'Не удалось загрузить PDF на сервер. Попробуйте ещё раз.',
     wallLabel: 'Стена',
     doorWord: 'Дверь',
     doorSwingInShort: 'внутрь',
@@ -586,7 +586,6 @@ const i18n = {
     cm: 'см',
     itemsWord: 'Объектов',
     doorsWord: 'Проёмов',
-    popupBlocked: 'Разрешите всплывающие окна, чтобы сохранить план в PDF.',
     themeLight: '☀',
     themeDark: '🌙',
     shapeRuPrint: {
@@ -643,17 +642,19 @@ const i18n = {
     zoomReset: '⟲ Reset view',
     clearAll: '✕ Clear all',
     printPdf: '🖨 Print / PDF',
+    saveImage: '💾 Save',
+    saveImageBtn: '💾 Save',
+    saveImageHint: 'Tap "Save" to open the plan in the iOS native viewer — from there you can save to Photos/Files or print.\n\nOr tap and hold the image below — the system save menu will appear.',
+    saveErrorTitle: 'Could not open native viewer',
+    saveErrorText: 'Tap and hold the image below to save the plan to Photos or Files manually.',
     toolsHint: 'Drag items with mouse. Red zone — no-place area (door swing). Wheel / pinch — zoom, drag empty area — pan.',
     confirmClear: 'Clear everything: furniture and doorways?',
     confirmClearTitle: 'Clear everything?',
     ok: 'OK',
     cancel: 'Cancel',
-    printErrorTitle: 'Could not open print dialog',
-    printErrorText: 'The browser blocked the print window. Allow pop-ups or open the app in a regular browser. Below is the plan image — long-press it to save and print manually.',
+    printErrorTitle: 'Could not create image',
+    printErrorText: 'The browser blocked image creation. Please try again or open the app in a regular browser.',
     printHintIOS: 'Press and hold the image to save it to Photos or Files, then print from the system app.',
-    downloadErrorTitle: 'Could not download PDF',
-    downloadErrorText: 'Could not save the PDF automatically. Below is the plan image — tap and hold it to save to Photos or Files, then print it.',
-    pdfUploadError: 'Could not upload PDF to server. Please try again.',
     wallLabel: 'Wall',
     doorWord: 'Door',
     doorSwingInShort: 'inward',
@@ -667,7 +668,6 @@ const i18n = {
     cm: 'cm',
     itemsWord: 'Items',
     doorsWord: 'Doorways',
-    popupBlocked: 'Please allow pop-ups to save the plan as PDF.',
     themeLight: '☀',
     themeDark: '🌙',
     shapeRuPrint: {
@@ -1762,12 +1762,10 @@ function findPlacement(w, h) {
 /* ---- Автонумерация мебели: "Шкаф" → "Шкаф 1", "Шкаф 2", ... ---- */
 function nextItemName(rawName) {
   const raw = (rawName || '').trim() || 'Item';
-  // Отсекаем хвостовой номер у базового имени: "Шкаф 5" → "Шкаф"
   const m = raw.match(/^(.*?)\s*\d+$/);
   const base = (m && m[1].trim()) ? m[1].trim() : raw;
   const baseLower = base.toLowerCase();
 
-  // Ищем максимальный номер среди уже добавленных с таким же базовым именем
   let maxN = 0;
   for (const it of state.items) {
     const im = it.name.match(/^(.*?)\s*(\d+)$/);
@@ -1872,12 +1870,10 @@ $('zoomResetF').onclick = () => resetView();
    Печать / PDF
    ========================================================= */
 
-/* Универсальный способ отображения печати:
+/* Универсальный способ отображения печати (для не-iOS платформ):
    1) пробуем новое окно (desktop-friendly);
-   2) если окно заблокировано — используем скрытый iframe (мобильные WebView).
-   Возвращает true, если удалось запустить печать хоть каким-то способом. */
+   2) если окно заблокировано — используем скрытый iframe (мобильные WebView). */
 function openPrintHtml(html) {
-  // --- Вариант 1: новое окно ---
   let win = null;
   try { win = window.open('', '_blank'); } catch (e) { win = null; }
   if (win && win.document) {
@@ -1890,14 +1886,12 @@ function openPrintHtml(html) {
       };
       if (win.document.readyState === 'complete') setTimeout(go, 400);
       else win.onload = () => setTimeout(go, 400);
-      // если через 5 сек окно так и не открылось — считаем, что не удалось
       return true;
     } catch (e) {
       try { win.close(); } catch (_) {}
     }
   }
 
-  // --- Вариант 2: скрытый iframe (универсальный, работает и на мобильных) ---
   try {
     const iframe = document.createElement('iframe');
     iframe.setAttribute('aria-hidden', 'true');
@@ -1926,7 +1920,6 @@ function openPrintHtml(html) {
     doc.write(html);
     doc.close();
 
-    // страховка, если onload не сработает
     setTimeout(doPrint, 1500);
     return true;
   } catch (e) {
@@ -1937,57 +1930,20 @@ function openPrintHtml(html) {
 /* Определяем iOS (включая iPadOS, где UA часто как у macOS) */
 function isIOSDevice() {
   if (/iPad|iPhone|iPod/.test(navigator.userAgent)) return true;
-  // iPadOS 13+ иногда представляется как Mac
   if (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) return true;
   return false;
 }
 
-/* Генерация PDF из PNG-изображения через jsPDF.
-   Возвращает Blob готового PDF или null. */
-function makePdfBlobFromPngDataUrl(pngDataUrl, w, h) {
-  if (typeof window.jspdf === 'undefined') return null;
-  try {
-    const { jsPDF } = window.jspdf;
-    const pdf = new jsPDF({
-      orientation: w >= h ? 'landscape' : 'portrait',
-      unit: 'px',
-      format: [w, h]
-    });
-    pdf.addImage(pngDataUrl, 'PNG', 0, 0, w, h);
-    return pdf.output('blob');
-  } catch (e) {
-    console.error('jsPDF error:', e);
-    return null;
-  }
+/* Меняем подпись кнопки в зависимости от платформы:
+   на iOS — «💾 Сохранить», на остальных — «🖨 Печать / PDF». */
+function updatePrintButtonLabel() {
+  const btn = $('printPdf');
+  if (!btn) return;
+  btn.textContent = isIOSDevice() ? t('saveImage') : t('printPdf');
 }
 
-/* Загрузка PDF на Yukisbox (анонимный хостинг).
-   Возвращает прямой HTTPS-URL готового файла. */
-async function uploadPdfToYukisbox(pdfBlob, filename) {
-  const formData = new FormData();
-  formData.append('file', pdfBlob, filename);
-
-  // Эндпоинт /upload (алиас /v1/upload) принимает multipart/form-data.
-  // 30 запросов/мин, файлы до 2 ГБ — с запасом для PDF.
-  const resp = await fetch('https://yukiapi.site/upload', {
-    method: 'POST',
-    body: formData
-  });
-
-  if (!resp.ok) {
-    throw new Error(`Yukisbox upload failed: HTTP ${resp.status}`);
-  }
-
-  const data = await resp.json();
-  if (!data.success || !data.url) {
-    throw new Error('Yukisbox upload failed: ' + (data.error || 'no url in response'));
-  }
-  return data.url; // https://yukiapi.site/file/...
-}
-
-$('printPdf').onclick = async () => {
-  // Уменьшаем размер canvas, чтобы не превысить лимиты Safari (обычно ~4096×4096).
-  // 1600×1100 безопасно и даёт достаточное качество для печати A4 в landscape.
+/* Генерируем PNG-изображение плана и возвращаем data: URL. */
+function generatePlanImageDataUrl() {
   const OW = 1600, OH = 1100;
   const oc = document.createElement('canvas');
   oc.width = OW; oc.height = OH;
@@ -1995,14 +1951,18 @@ $('printPdf').onclick = async () => {
   octx.fillStyle = '#ffffff';
   octx.fillRect(0, 0, OW, OH);
   renderScene(octx, OW, OH, false);
-
-  let url = '';
   try {
-    url = oc.toDataURL('image/png');
+    return oc.toDataURL('image/png');
   } catch (e) {
-    url = '';
+    return '';
   }
+}
 
+/* iOS: показываем изображение и предлагаем сохранить.
+   Пробуем открыть в нативном просмотрщике VK (VKWebAppShowImages).
+   Если не вышло — пользователь может сохранить вручную долгим нажатием. */
+async function handleIOSSave() {
+  const url = generatePlanImageDataUrl();
   if (!url || url === 'data:,') {
     await showModal({
       title: t('printErrorTitle'),
@@ -2012,64 +1972,40 @@ $('printPdf').onclick = async () => {
     return;
   }
 
-  const shapeName = (i18n[LANG].shapeRuPrint || {})[state.shape] || state.shape;
-  const meta = `${t('shapeWord')}: ${shapeName} · `
-             + `${t('lengthWord')}: ${state.room.L} ${t('cm')} · `
-             + `${t('widthWord')}: ${state.room.W} ${t('cm')} · `
-             + `${t('heightWord')}: ${state.room.H} ${t('cm')} · `
-             + `${t('itemsWord')}: ${state.items.length} · `
-             + `${t('doorsWord')}: ${state.doors.length}`;
+  // Шаг 1: показываем модалку с изображением и кнопкой «Сохранить»
+  const wantsSave = await showModal({
+    title: t('printTitle'),
+    message: t('saveImageHint'),
+    imageUrl: url,
+    buttons: [
+      { label: t('cancel'), value: false },
+      { label: t('saveImageBtn'), value: true, primary: true }
+    ]
+  });
 
-  // --- iOS: генерируем PDF, загружаем на Yukisbox, скачиваем через VK Bridge ---
-  // VKWebAppDownloadFile на iOS требует прямую HTTPS-ссылку (data:/blob: не работают).
-  // Yukisbox возвращает постоянный https://yukiapi.site/file/... — передаём его в VK.
-  if (isIOSDevice() && VK_AVAILABLE) {
-    const pdfBlob = makePdfBlobFromPngDataUrl(url, OW, OH);
+  if (!wantsSave) return;
 
-    if (!pdfBlob) {
-      // jsPDF не загрузился — fallback на показ изображения
-      await showModal({
-        title: t('downloadErrorTitle'),
-        message: t('downloadErrorText'),
-        imageUrl: url,
-        buttons: [{ label: t('ok'), value: true, primary: true }]
-      });
-      return;
-    }
-
+  // Шаг 2: пробуем нативный просмотрщик VK
+  if (VK_AVAILABLE) {
     try {
-      // 1. Загружаем PDF на Yukisbox и получаем HTTPS-ссылку
-      const remoteUrl = await uploadPdfToYukisbox(pdfBlob, 'room-plan.pdf');
-
-      // 2. Просим VK Bridge скачать файл по этой ссылке
-      const result = await vkBridge.send('VKWebAppDownloadFile', {
-        url: remoteUrl,
-        filename: 'room-plan.pdf'
-      });
-
-      if (!result || !result.result) {
-        throw new Error('VKWebAppDownloadFile did not start');
-      }
-      // Успех — нативное скачивание запущено
-      return;
+      await vkBridge.send('VKWebAppShowImages', { images: [url] });
+      return; // нативный экран открыт — пользователь может сохранить оттуда
     } catch (err) {
-      console.error('Yukisbox + VKWebAppDownloadFile failed:', err);
-
-      // 3. Fallback: показываем PNG-изображение для ручного сохранения
-      let detail = '';
-      if (err && err.message) detail = '\n\n' + err.message;
-
-      await showModal({
-        title: t('downloadErrorTitle'),
-        message: t('downloadErrorText') + detail,
-        imageUrl: url,
-        buttons: [{ label: t('ok'), value: true, primary: true }]
-      });
-      return;
+      console.error('VKWebAppShowImages failed:', err);
     }
   }
 
-  // --- Все остальные платформы: печать через новое окно / iframe ---
+  // Шаг 3: fallback — показываем изображение ещё раз с подсказкой про долгое нажатие
+  await showModal({
+    title: t('saveErrorTitle'),
+    message: t('saveErrorText'),
+    imageUrl: url,
+    buttons: [{ label: t('ok'), value: true, primary: true }]
+  });
+}
+
+/* Не-iOS платформы: печать через новое окно / iframe (как раньше). */
+async function handlePrintOtherPlatforms(url, meta) {
   const html = `<!DOCTYPE html><html lang="${LANG}"><head><meta charset="utf-8">
   <title>${t('printTitle')}</title>
   <style>
@@ -2090,13 +2026,41 @@ $('printPdf').onclick = async () => {
   const ok = openPrintHtml(html);
   if (ok) return;
 
-  // Если печать не удалась — показываем изображение для ручного сохранения
   await showModal({
     title: t('printTitle'),
     message: t('printHintIOS'),
     imageUrl: url,
     buttons: [{ label: t('ok'), value: true, primary: true }]
   });
+}
+
+$('printPdf').onclick = async () => {
+  // iOS — особый сценарий «Сохранить» (см. handleIOSSave)
+  if (isIOSDevice()) {
+    await handleIOSSave();
+    return;
+  }
+
+  // Остальные платформы — печать / PDF (как раньше)
+  const url = generatePlanImageDataUrl();
+  if (!url || url === 'data:,') {
+    await showModal({
+      title: t('printErrorTitle'),
+      message: t('printErrorText'),
+      buttons: [{ label: t('ok'), value: true, primary: true }]
+    });
+    return;
+  }
+
+  const shapeName = (i18n[LANG].shapeRuPrint || {})[state.shape] || state.shape;
+  const meta = `${t('shapeWord')}: ${shapeName} · `
+             + `${t('lengthWord')}: ${state.room.L} ${t('cm')} · `
+             + `${t('widthWord')}: ${state.room.W} ${t('cm')} · `
+             + `${t('heightWord')}: ${state.room.H} ${t('cm')} · `
+             + `${t('itemsWord')}: ${state.items.length} · `
+             + `${t('doorsWord')}: ${state.doors.length}`;
+
+  await handlePrintOtherPlatforms(url, meta);
 };
 
 /* =========================================================
@@ -2109,10 +2073,10 @@ function applyLang() {
     if (txt) el.textContent = txt;
   });
   document.documentElement.setAttribute('lang', LANG);
+  updatePrintButtonLabel(); // меняем подпись для iOS
 }
 function setLang(lang) {
   LANG = lang;
-  /* VK: сохраняем через абстракцию storage */
   storage.set('rp_lang', lang);
   $('langSel').value = lang;
   applyLang();
@@ -2199,7 +2163,7 @@ document.documentElement.setAttribute('data-theme', THEME);
 $('langSel').value = LANG;
 $('themeBtn').textContent = THEME === 'dark' ? t('themeLight') : t('themeDark');
 refreshColors();
-applyLang();
+applyLang(); // здесь выставится правильная подпись кнопки (Save на iOS, Print на остальных)
 syncShapeUI();
 buildWalls();
 rebuildWallDropdown();
@@ -2211,8 +2175,6 @@ state.doors.push({
   hinge: 'start', swing: 'in'
 });
 
-// Демонстрационные объекты — прогоняем через автонумерацию,
-// чтобы не было двух «Шкаф» без номеров.
 function seedItem(nameRu, nameEn, w, h, x, y) {
   const name = nextItemName(LANG === 'ru' ? nameRu : nameEn);
   state.items.push({ id: state.nextId++, name, w, h, x, y });
@@ -2229,8 +2191,7 @@ draw();
 renderDoorList();
 renderItemList();
 
-/* VK: асинхронно подтягиваем сохранённые настройки из VK Storage.
-   Если они отличаются от дефолта/localStorage — применяем. */
+/* VK: асинхронно подтягиваем сохранённые настройки из VK Storage. */
 (async ()=>{
   try{
     await storage.load(['rp_lang', 'rp_theme']);
