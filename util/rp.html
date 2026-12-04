@@ -560,11 +560,6 @@ const i18n = {
     zoomReset: '⟲ Сбросить вид',
     clearAll: '✕ Очистить поле',
     printPdf: '🖨 Печать / PDF',
-    saveImage: '💾 Сохранить',
-    saveImageBtn: '💾 Сохранить',
-    saveImageHint: 'Нажмите «Сохранить», чтобы открыть план в системном просмотрщике iOS — оттуда его можно сохранить в «Фото»/«Файлы» или отправить на печать.\n\nЛибо нажмите и удерживайте изображение ниже — появится системное меню сохранения.',
-    saveErrorTitle: 'Не удалось открыть системный просмотрщик',
-    saveErrorText: 'Нажмите и удерживайте изображение ниже, чтобы сохранить план вручную в «Фото» или «Файлы».',
     toolsHint: 'Перетаскивайте объекты мышью. Красная зона — место, куда нельзя ничего ставить (открывание двери). Колесо мыши / щипок — масштаб, перетаскивание пустого места — сдвиг плана.',
     confirmClear: 'Очистить поле полностью: мебель и дверные проёмы?',
     confirmClearTitle: 'Очистить поле?',
@@ -642,11 +637,6 @@ const i18n = {
     zoomReset: '⟲ Reset view',
     clearAll: '✕ Clear all',
     printPdf: '🖨 Print / PDF',
-    saveImage: '💾 Save',
-    saveImageBtn: '💾 Save',
-    saveImageHint: 'Tap "Save" to open the plan in the iOS native viewer — from there you can save to Photos/Files or print.\n\nOr tap and hold the image below — the system save menu will appear.',
-    saveErrorTitle: 'Could not open native viewer',
-    saveErrorText: 'Tap and hold the image below to save the plan to Photos or Files manually.',
     toolsHint: 'Drag items with mouse. Red zone — no-place area (door swing). Wheel / pinch — zoom, drag empty area — pan.',
     confirmClear: 'Clear everything: furniture and doorways?',
     confirmClearTitle: 'Clear everything?',
@@ -1867,10 +1857,10 @@ $('zoomOutF').onclick = () => zoomBy(0.8);
 $('zoomResetF').onclick = () => resetView();
 
 /* =========================================================
-   Печать / PDF
+   Печать / PDF (только для не-iOS платформ)
    ========================================================= */
 
-/* Универсальный способ отображения печати (для не-iOS платформ):
+/* Универсальный способ отображения печати:
    1) пробуем новое окно (desktop-friendly);
    2) если окно заблокировано — используем скрытый iframe (мобильные WebView). */
 function openPrintHtml(html) {
@@ -1934,14 +1924,6 @@ function isIOSDevice() {
   return false;
 }
 
-/* Меняем подпись кнопки в зависимости от платформы:
-   на iOS — «💾 Сохранить», на остальных — «🖨 Печать / PDF». */
-function updatePrintButtonLabel() {
-  const btn = $('printPdf');
-  if (!btn) return;
-  btn.textContent = isIOSDevice() ? t('saveImage') : t('printPdf');
-}
-
 /* Генерируем PNG-изображение плана и возвращаем data: URL. */
 function generatePlanImageDataUrl() {
   const OW = 1600, OH = 1100;
@@ -1958,45 +1940,9 @@ function generatePlanImageDataUrl() {
   }
 }
 
-/* Конвертация data: URL (base64) в blob: URL.
-   VKWebAppShowImages на iOS не принимает data: URL (возвращает ошибку),
-   но корректно обрабатывает blob: URL — они выглядят как обычные ссылки. */
-function dataUrlToBlobUrl(dataUrl) {
-  if (!dataUrl || !dataUrl.startsWith('data:')) return { url: dataUrl, isBlob: false };
-  try {
-    const comma = dataUrl.indexOf(',');
-    if (comma < 0) return { url: dataUrl, isBlob: false };
-    const meta = dataUrl.substring(5, comma);
-    const isBase64 = /;base64/i.test(meta);
-    const mimeMatch = meta.match(/^([^;]+)/);
-    const mime = (mimeMatch && mimeMatch[1]) || 'image/png';
-    const payload = dataUrl.substring(comma + 1);
-
-    let bytes;
-    if (isBase64) {
-      const binary = atob(payload);
-      bytes = new Uint8Array(binary.length);
-      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    } else {
-      const decoded = decodeURIComponent(payload);
-      bytes = new Uint8Array(decoded.length);
-      for (let i = 0; i < decoded.length; i++) bytes[i] = decoded.charCodeAt(i);
-    }
-
-    const blob = new Blob([bytes], { type: mime });
-    return { url: URL.createObjectURL(blob), isBlob: true };
-  } catch (e) {
-    console.error('dataUrlToBlobUrl failed:', e);
-    return { url: dataUrl, isBlob: false };
-  }
-}
-
-/* iOS: показываем изображение и предлагаем сохранить.
-   Пробуем открыть в нативном просмотрщике VK (VKWebAppShowImages),
-   передавая blob: URL вместо data: URL. */
-async function handleIOSSave() {
-  const dataUrl = generatePlanImageDataUrl();
-  if (!dataUrl || dataUrl === 'data:,') {
+$('printPdf').onclick = async () => {
+  const url = generatePlanImageDataUrl();
+  if (!url || url === 'data:,') {
     await showModal({
       title: t('printErrorTitle'),
       message: t('printErrorText'),
@@ -2005,50 +1951,14 @@ async function handleIOSSave() {
     return;
   }
 
-  // Шаг 1: показываем модалку с изображением и кнопкой «Сохранить»
-  const wantsSave = await showModal({
-    title: t('printTitle'),
-    message: t('saveImageHint'),
-    imageUrl: dataUrl,
-    buttons: [
-      { label: t('cancel'), value: false },
-      { label: t('saveImageBtn'), value: true, primary: true }
-    ]
-  });
+  const shapeName = (i18n[LANG].shapeRuPrint || {})[state.shape] || state.shape;
+  const meta = `${t('shapeWord')}: ${shapeName} · `
+             + `${t('lengthWord')}: ${state.room.L} ${t('cm')} · `
+             + `${t('widthWord')}: ${state.room.W} ${t('cm')} · `
+             + `${t('heightWord')}: ${state.room.H} ${t('cm')} · `
+             + `${t('itemsWord')}: ${state.items.length} · `
+             + `${t('doorsWord')}: ${state.doors.length}`;
 
-  if (!wantsSave) return;
-
-  // Шаг 2: конвертируем data: URL → blob: URL и пробуем нативный просмотрщик VK
-  const { url: blobUrl, isBlob } = dataUrlToBlobUrl(dataUrl);
-  let shownNatively = false;
-
-  if (VK_AVAILABLE) {
-    try {
-      await vkBridge.send('VKWebAppShowImages', { images: [blobUrl] });
-      shownNatively = true;
-    } catch (err) {
-      console.error('VKWebAppShowImages with blob URL failed:', err);
-    }
-  }
-
-  // Освобождаем blob URL с задержкой
-  if (isBlob) {
-    setTimeout(() => { try { URL.revokeObjectURL(blobUrl); } catch (_) {} }, 15000);
-  }
-
-  if (shownNatively) return;
-
-  // Шаг 3: fallback — показываем изображение ещё раз с подсказкой про долгое нажатие
-  await showModal({
-    title: t('saveErrorTitle'),
-    message: t('saveErrorText'),
-    imageUrl: dataUrl,
-    buttons: [{ label: t('ok'), value: true, primary: true }]
-  });
-}
-
-/* Не-iOS платформы: печать через новое окно / iframe (как раньше). */
-async function handlePrintOtherPlatforms(url, meta) {
   const html = `<!DOCTYPE html><html lang="${LANG}"><head><meta charset="utf-8">
   <title>${t('printTitle')}</title>
   <style>
@@ -2075,33 +1985,6 @@ async function handlePrintOtherPlatforms(url, meta) {
     imageUrl: url,
     buttons: [{ label: t('ok'), value: true, primary: true }]
   });
-}
-
-$('printPdf').onclick = async () => {
-  if (isIOSDevice()) {
-    await handleIOSSave();
-    return;
-  }
-
-  const url = generatePlanImageDataUrl();
-  if (!url || url === 'data:,') {
-    await showModal({
-      title: t('printErrorTitle'),
-      message: t('printErrorText'),
-      buttons: [{ label: t('ok'), value: true, primary: true }]
-    });
-    return;
-  }
-
-  const shapeName = (i18n[LANG].shapeRuPrint || {})[state.shape] || state.shape;
-  const meta = `${t('shapeWord')}: ${shapeName} · `
-             + `${t('lengthWord')}: ${state.room.L} ${t('cm')} · `
-             + `${t('widthWord')}: ${state.room.W} ${t('cm')} · `
-             + `${t('heightWord')}: ${state.room.H} ${t('cm')} · `
-             + `${t('itemsWord')}: ${state.items.length} · `
-             + `${t('doorsWord')}: ${state.doors.length}`;
-
-  await handlePrintOtherPlatforms(url, meta);
 };
 
 /* =========================================================
@@ -2114,7 +1997,6 @@ function applyLang() {
     if (txt) el.textContent = txt;
   });
   document.documentElement.setAttribute('lang', LANG);
-  updatePrintButtonLabel();
 }
 function setLang(lang) {
   LANG = lang;
@@ -2210,6 +2092,12 @@ buildWalls();
 rebuildWallDropdown();
 updateHingeLabels();
 updateZoomLabel();
+
+// Скрываем кнопку «Печать / PDF» на iOS — по требованию: на iOS
+// функции печати/сохранения нет вообще.
+if (isIOSDevice()) {
+  $('printPdf').style.display = 'none';
+}
 
 state.doors.push({
   id: state.nextId++, wallIndex: 2, offset: 40, width: 90,
