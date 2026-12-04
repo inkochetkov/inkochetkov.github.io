@@ -1940,16 +1940,80 @@ function isIOSDevice() {
   return false;
 }
 
+/* Преобразование data: URL (base64) в blob: URL.
+   VKWebAppDownloadFile на iOS не принимает data: URL — только полноценные
+   ссылки со схемой (http/https/blob), поэтому конвертируем. */
+function dataUrlToBlobUrl(dataUrl) {
+  if (!dataUrl || !dataUrl.startsWith('data:')) return dataUrl;
+  try {
+    const comma = dataUrl.indexOf(',');
+    if (comma < 0) return dataUrl;
+    const meta = dataUrl.substring(5, comma); // после "data:", до запятой
+    const isBase64 = /;base64/i.test(meta);
+    const mimeMatch = meta.match(/^([^;]+)/);
+    const mime = (mimeMatch && mimeMatch[1]) || 'application/octet-stream';
+    const payload = dataUrl.substring(comma + 1);
+
+    let bytes;
+    if (isBase64) {
+      const binary = atob(payload);
+      bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    } else {
+      const decoded = decodeURIComponent(payload);
+      bytes = new Uint8Array(decoded.length);
+      for (let i = 0; i < decoded.length; i++) bytes[i] = decoded.charCodeAt(i);
+    }
+
+    const blob = new Blob([bytes], { type: mime });
+    return URL.createObjectURL(blob);
+  } catch (e) {
+    console.error('dataUrlToBlobUrl failed:', e);
+    return dataUrl;
+  }
+}
+
 /* Нативное скачивание файла через VK Bridge (работает в приложении ВКонтакте
    на iOS и Android, где обычные методы скачивания/печати недоступны).
    Возвращает Promise<boolean> — true, если скачивание инициировано. */
-async function downloadFileWithVK(url, filename) {
+async function downloadFileWithVK(dataUrl, filename) {
   if (!VK_AVAILABLE) {
     throw new Error('VK Bridge is not available');
   }
-  const result = await vkBridge.send('VKWebAppDownloadFile', { url, filename });
-  if (result && result.result) return true;
-  throw new Error('VKWebAppDownloadFile was not started');
+
+  // VKWebAppDownloadFile на iOS ожидает полноценный URL со схемой
+  // (http/https/blob). data: URL там не поддерживается, поэтому
+  // конвертируем его в blob: URL.
+  let fileUrl = dataUrl;
+  let isBlobUrl = false;
+
+  if (dataUrl && dataUrl.startsWith('data:')) {
+    const blobUrl = dataUrlToBlobUrl(dataUrl);
+    if (blobUrl && blobUrl.startsWith('blob:')) {
+      fileUrl = blobUrl;
+      isBlobUrl = true;
+    }
+  }
+
+  try {
+    const result = await vkBridge.send('VKWebAppDownloadFile', {
+      url: fileUrl,
+      filename: filename
+    });
+
+    // Освобождаем blob: URL с задержкой, чтобы VK успел начать скачивание
+    if (isBlobUrl) {
+      setTimeout(() => { try { URL.revokeObjectURL(fileUrl); } catch (_) {} }, 15000);
+    }
+
+    if (result && result.result) return true;
+    throw new Error('VKWebAppDownloadFile не был запущен (result = ' + (result && result.result) + ')');
+  } catch (error) {
+    if (isBlobUrl) {
+      try { URL.revokeObjectURL(fileUrl); } catch (_) {}
+    }
+    throw error;
+  }
 }
 
 $('printPdf').onclick = async () => {
@@ -1999,10 +2063,18 @@ $('printPdf').onclick = async () => {
       });
       return;
     } catch (err) {
-      // Если нативное скачивание не удалось — показываем fallback с изображением
+      console.error('VKWebAppDownloadFile failed:', err);
+
+      // Показываем технические детали ошибки, чтобы было проще диагностировать
+      let detail = '';
+      if (err && err.error_type)      detail = '\n\n' + err.error_type;
+      else if (err && err.error_data && err.error_data.error_reason)
+                                      detail = '\n\n' + err.error_data.error_reason;
+      else if (err && err.message)    detail = '\n\n' + err.message;
+
       await showModal({
         title: t('downloadErrorTitle'),
-        message: t('downloadErrorText'),
+        message: t('downloadErrorText') + detail,
         imageUrl: url,
         buttons: [{ label: t('ok'), value: true, primary: true }]
       });
