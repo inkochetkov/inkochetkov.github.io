@@ -568,9 +568,8 @@ const i18n = {
     printErrorTitle: 'Не удалось открыть печать',
     printErrorText: 'Браузер заблокировал окно печати. Разрешите всплывающие окна или откройте приложение в обычном браузере. Ниже — изображение плана: его можно сохранить долгим нажатием и распечатать вручную.',
     printHintIOS: 'Нажмите и удерживайте изображение, чтобы сохранить его в «Фото» или «Файлы», а затем распечатайте из системного приложения.',
-    downloadSuccess: 'Файл с планом отправлен на скачивание. Проверьте уведомления или папку «Загрузки».',
-    downloadErrorTitle: 'Не удалось скачать файл',
-    downloadErrorText: 'Не удалось автоматически сохранить план. Ниже — изображение, которое можно сохранить вручную: нажмите на него и удерживайте, чтобы добавить в «Фото» или «Файлы», затем распечатайте.',
+    downloadErrorTitle: 'Не удалось открыть просмотр',
+    downloadErrorText: 'Не удалось автоматически открыть изображение плана. Ниже — картинка, которую можно сохранить вручную: нажмите на неё и удерживайте, чтобы добавить в «Фото» или «Файлы», затем распечатайте.',
     wallLabel: 'Стена',
     doorWord: 'Дверь',
     doorSwingInShort: 'внутрь',
@@ -649,9 +648,8 @@ const i18n = {
     printErrorTitle: 'Could not open print dialog',
     printErrorText: 'The browser blocked the print window. Allow pop-ups or open the app in a regular browser. Below is the plan image — long-press it to save and print manually.',
     printHintIOS: 'Press and hold the image to save it to Photos or Files, then print from the system app.',
-    downloadSuccess: 'The plan file has been sent for download. Check your notifications or the Downloads folder.',
-    downloadErrorTitle: 'Could not download the file',
-    downloadErrorText: 'Could not save the plan automatically. Below is the image — tap and hold it to save to Photos or Files, then print it.',
+    downloadErrorTitle: 'Could not open viewer',
+    downloadErrorText: 'Could not open the plan image automatically. Below is the image — tap and hold it to save to Photos or Files, then print it.',
     wallLabel: 'Wall',
     doorWord: 'Door',
     doorSwingInShort: 'inward',
@@ -1940,82 +1938,6 @@ function isIOSDevice() {
   return false;
 }
 
-/* Преобразование data: URL (base64) в blob: URL.
-   VKWebAppDownloadFile на iOS не принимает data: URL — только полноценные
-   ссылки со схемой (http/https/blob), поэтому конвертируем. */
-function dataUrlToBlobUrl(dataUrl) {
-  if (!dataUrl || !dataUrl.startsWith('data:')) return dataUrl;
-  try {
-    const comma = dataUrl.indexOf(',');
-    if (comma < 0) return dataUrl;
-    const meta = dataUrl.substring(5, comma); // после "data:", до запятой
-    const isBase64 = /;base64/i.test(meta);
-    const mimeMatch = meta.match(/^([^;]+)/);
-    const mime = (mimeMatch && mimeMatch[1]) || 'application/octet-stream';
-    const payload = dataUrl.substring(comma + 1);
-
-    let bytes;
-    if (isBase64) {
-      const binary = atob(payload);
-      bytes = new Uint8Array(binary.length);
-      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    } else {
-      const decoded = decodeURIComponent(payload);
-      bytes = new Uint8Array(decoded.length);
-      for (let i = 0; i < decoded.length; i++) bytes[i] = decoded.charCodeAt(i);
-    }
-
-    const blob = new Blob([bytes], { type: mime });
-    return URL.createObjectURL(blob);
-  } catch (e) {
-    console.error('dataUrlToBlobUrl failed:', e);
-    return dataUrl;
-  }
-}
-
-/* Нативное скачивание файла через VK Bridge (работает в приложении ВКонтакте
-   на iOS и Android, где обычные методы скачивания/печати недоступны).
-   Возвращает Promise<boolean> — true, если скачивание инициировано. */
-async function downloadFileWithVK(dataUrl, filename) {
-  if (!VK_AVAILABLE) {
-    throw new Error('VK Bridge is not available');
-  }
-
-  // VKWebAppDownloadFile на iOS ожидает полноценный URL со схемой
-  // (http/https/blob). data: URL там не поддерживается, поэтому
-  // конвертируем его в blob: URL.
-  let fileUrl = dataUrl;
-  let isBlobUrl = false;
-
-  if (dataUrl && dataUrl.startsWith('data:')) {
-    const blobUrl = dataUrlToBlobUrl(dataUrl);
-    if (blobUrl && blobUrl.startsWith('blob:')) {
-      fileUrl = blobUrl;
-      isBlobUrl = true;
-    }
-  }
-
-  try {
-    const result = await vkBridge.send('VKWebAppDownloadFile', {
-      url: fileUrl,
-      filename: filename
-    });
-
-    // Освобождаем blob: URL с задержкой, чтобы VK успел начать скачивание
-    if (isBlobUrl) {
-      setTimeout(() => { try { URL.revokeObjectURL(fileUrl); } catch (_) {} }, 15000);
-    }
-
-    if (result && result.result) return true;
-    throw new Error('VKWebAppDownloadFile не был запущен (result = ' + (result && result.result) + ')');
-  } catch (error) {
-    if (isBlobUrl) {
-      try { URL.revokeObjectURL(fileUrl); } catch (_) {}
-    }
-    throw error;
-  }
-}
-
 $('printPdf').onclick = async () => {
   // Уменьшаем размер canvas, чтобы не превысить лимиты Safari (обычно ~4096×4096).
   // 1600×1100 безопасно и даёт достаточное качество для печати A4 в landscape.
@@ -2051,19 +1973,21 @@ $('printPdf').onclick = async () => {
              + `${t('itemsWord')}: ${state.items.length} · `
              + `${t('doorsWord')}: ${state.doors.length}`;
 
-  // --- iOS: используем нативное скачивание через VK Bridge ---
-  // На iOS window.print() и window.open в WebView ВКонтакте не работают.
+  // --- iOS: открываем изображение в нативном просмотрщике VK ---
+  // VKWebAppDownloadFile на iOS не принимает data: URL (возвращает client error),
+  // а window.print() и window.open в WebView ВКонтакте не работают.
+  // VKWebAppShowImages корректно обрабатывает data: URL и открывает нативный
+  // экран, из которого пользователь может сохранить изображение в «Фото»
+  // или отправить его на печать через системное меню «Поделиться».
   if (isIOSDevice() && VK_AVAILABLE) {
     try {
-      await downloadFileWithVK(url, 'room-plan.png');
-      await showModal({
-        title: t('printTitle'),
-        message: t('downloadSuccess'),
-        buttons: [{ label: t('ok'), value: true, primary: true }]
+      await vkBridge.send('VKWebAppShowImages', {
+        images: [url]
       });
+      // Нативный экран открыт — дополнительное уведомление не требуется.
       return;
     } catch (err) {
-      console.error('VKWebAppDownloadFile failed:', err);
+      console.error('VKWebAppShowImages failed:', err);
 
       // Показываем технические детали ошибки, чтобы было проще диагностировать
       let detail = '';
